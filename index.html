@@ -727,6 +727,7 @@ const DEFAULT_SITE = "SLO";
 let activeSite = "SLO";
 let sites = ["SLO"];
 let siteStalls = JSON.parse(localStorage.getItem("sq_site_stalls") || '{"SLO":2}');
+let siteSettings = JSON.parse(localStorage.getItem("sq_tv_settings_" + activeSite) || "null");
 
 // Kunci permanen ke storage browser TV
 localStorage.setItem("sq_tv_site", "SLO");
@@ -876,10 +877,24 @@ function applyMonitoringData(data) {
     } catch(e) {}
   }
 
-  // 3. Sinkronkan jumlah stall cabang ini
+  // 3. Sinkronkan jumlah stall cabang ini dari Google Sheet (SITE Kolom C + Pengaturan)
   if (data.siteStalls && typeof data.siteStalls === "object") {
-    siteStalls = data.siteStalls;
-    localStorage.setItem("sq_site_stalls", JSON.stringify(siteStalls));
+    const norm = {};
+    Object.keys(data.siteStalls).forEach(k => {
+      const uk = String(k || "").trim().toUpperCase();
+      const val = parseInt(data.siteStalls[k], 10);
+      if (uk && !isNaN(val) && val > 0) norm[uk] = val;
+    });
+    siteStalls = norm;
+    try { localStorage.setItem("sq_site_stalls", JSON.stringify(siteStalls)); } catch(e) {}
+  }
+
+  if (data.settings && typeof data.settings === "object") {
+    siteSettings = data.settings;
+    try { localStorage.setItem("sq_tv_settings_" + (activeSite || "").toUpperCase(), JSON.stringify(siteSettings)); } catch(e) {}
+  } else {
+    siteSettings = null;
+    try { localStorage.removeItem("sq_tv_settings_" + (activeSite || "").toUpperCase()); } catch(e) {}
   }
 
   updateSiteBadgeUI();
@@ -954,14 +969,33 @@ function render() {
     r.tanggal === t
   );
 
-  // 1. DAFTAR STALL DINAMIS CABANG INI (HANYA DATA HARI INI agar data lama spt Reguler 1 tgl lama tidak muncul)
+  // 1. DAFTAR STALL DINAMIS CABANG INI (Mengikuti Google Sheet: perDate[hari ini] -> Kolom C SITE -> Pengaturan)
   const siteKey = (activeSite || "").toUpperCase();
-  const curStallCount = (siteStalls && siteStalls[siteKey] && parseInt(siteStalls[siteKey], 10) > 0)
+  let curStallCount = 2;
+  const perDateVal = (siteSettings && siteSettings.perDate && siteSettings.perDate[t] != null)
+    ? parseInt(siteSettings.perDate[t], 10)
+    : NaN;
+  const sheetStallVal = (siteStalls && siteStalls[siteKey] != null)
     ? parseInt(siteStalls[siteKey], 10)
-    : 2;
+    : NaN;
+  const settingsStallVal = (siteSettings && siteSettings.stalls != null)
+    ? parseInt(siteSettings.stalls, 10)
+    : NaN;
+
+  if (!isNaN(perDateVal) && perDateVal > 0) {
+    curStallCount = perDateVal;
+  } else if (!isNaN(sheetStallVal) && sheetStallVal > 0) {
+    curStallCount = sheetStallVal;
+  } else if (!isNaN(settingsStallVal) && settingsStallVal > 0) {
+    curStallCount = settingsStallVal;
+  }
+
   let stallList = Array.from({ length: curStallCount }, (_, i) => "Stall " + (i + 1));
-  const usedStalls = new Set(todayRecs.map(r => r.stall).filter(Boolean));
-  usedStalls.forEach(s => {
+  // Hanya tampilkan stall tambahan jika ada unit yang SEDANG AKTIF DIKERJAKAN hari ini di stall tersebut
+  const activeWorkingStalls = new Set(
+    todayRecs.filter(r => r.status === "Dikerjakan" || r.status === "Create SCL").map(r => r.stall).filter(Boolean)
+  );
+  activeWorkingStalls.forEach(s => {
     if (!stallList.includes(s)) stallList.push(s);
   });
   stallList.sort((a,b) => a.localeCompare(b, undefined, { numeric: true }));
